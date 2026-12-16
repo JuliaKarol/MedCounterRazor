@@ -1,0 +1,94 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "MedCounter";
+}
+
+<section class="counter-shell" aria-labelledby="page-title">
+    <header class="counter-header">
+        <p class="counter-kicker">Manual lab counter</p>
+        <h1 id="page-title">MedCounter</h1>
+        <p>Record a specimen total across nine categories. Runs are saved locally in SQLite; resetting starts a new run without deleting the old one.</p>
+    </header>
+
+    <div class="counter-dashboard">
+        <section class="total-panel" aria-labelledby="total-heading" aria-live="polite">
+            <div class="total-label" id="total-heading">Total counted</div>
+            <div class="total-value"><span id="total-count">@Model.State.Total</span> <span>/ <span id="target-count">@Model.State.Target</span></span></div>
+            <div id="count-progress" class="progress" role="progressbar" aria-label="Counting progress" aria-valuemin="0" aria-valuemax="@Model.State.Target" aria-valuenow="@Model.State.Total">
+                <div id="count-progress-bar" class="progress-bar" style="width: @Model.ProgressPercent.ToString("0.##")%"></div>
+            </div>
+            <p id="counter-status" class="status-message" role="status">@Model.StatusMessage</p>
+        </section>
+
+        <div class="counter-controls">
+            <form method="post" asp-page-handler="SetTarget" class="target-form">
+                <label for="target">Target total</label>
+                <div class="target-input-row">
+                    <input id="target" name="Target" type="number" min="1" max="100000" step="1" value="@Model.Target" required />
+                    <button class="button button-secondary" type="submit">Set target</button>
+                </div>
+                <span asp-validation-for="Target" class="validation-message"></span>
+            </form>
+            <form method="post" asp-page-handler="Reset">
+                <button class="button button-quiet" type="submit">Reset counts</button>
+            </form>
+        </div>
+
+        <section class="categories" aria-labelledby="categories-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="counter-kicker">Tap to record one</p>
+                    <h2 id="categories-heading">Categories</h2>
+                </div>
+                <span class="category-hint">Counting stops at the target</span>
+            </div>
+            <div class="category-grid">
+                @for (var index = 0; index < Model.State.Counts.Count; index++)
+                {
+                    var count = Model.State.Counts[index];
+                    var categoryName = $"Category {index + 1}";
+                    <form method="post" asp-page-handler="Count" asp-route-category="@index" data-count-form>
+                        <button class="category-button" type="submit" disabled="@(Model.State.Total >= Model.State.Target)" aria-label="Count one for @categoryName. Current count: @count">
+                            <span class="category-name">@categoryName</span>
+                            <span class="category-count" data-category-count>@count</span>
+                            <span class="category-action">+ Add count</span>
+                        </button>
+                    </form>
+                }
+            </div>
+        </section>
+    </div>
+    <section class="history-panel" aria-labelledby="history-heading">
+        <div class="section-heading">
+            <div>
+                <p class="counter-kicker">Saved on this computer</p>
+                <h2 id="history-heading">Recent runs</h2>
+            </div>
+        </div>
+        @if (!Model.RecentRuns.Any(run => run.Id != Model.State.Id))
+        {
+            <p class="history-empty">No earlier runs yet. Reset counts to archive this run and start another.</p>
+        }
+        else
+        {
+            <div class="history-list">
+                @foreach (var run in Model.RecentRuns.Where(run => run.Id != Model.State.Id))
+                {
+                    <article class="history-item">
+                        <div class="history-summary">
+                            <time datetime="@run.StartedAtUtc.ToString("O")">@run.StartedAtUtc.ToLocalTime().ToString("g")</time>
+                            <strong>@run.Total / @run.Target</strong>
+                        </div>
+                        <p>@string.Join(" · ", run.Counts.Select((count, index) => $"C{index + 1}: {count}"))</p>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+    <p class="counter-note">This is a manual tally tool, not a diagnostic or clinical decision system.</p>
+</section>
+
+@section Scripts {
+    <script src="~/js/counter.js" asp-append-version="true"></script>
+}
