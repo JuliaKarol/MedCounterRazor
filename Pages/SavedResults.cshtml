@@ -1,0 +1,105 @@
+@page
+@model SavedResultsModel
+@{
+    ViewData["Title"] = "Saved results";
+}
+
+<section class="counter-shell" aria-labelledby="page-title">
+    <header class="counter-header">
+        <p class="counter-kicker">Saved on this computer</p>
+        <h1 id="page-title">Saved results</h1>
+        <p>Archived count runs and their category totals. A run is saved when you reset the counter.</p>
+        <a class="button button-secondary" asp-page="/Index">Back to counter</a>
+    </header>
+
+    <section class="history-panel" aria-labelledby="results-heading">
+        <div class="section-heading">
+            <div>
+                <h2 id="results-heading">Archived runs</h2>
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(Model.StatusMessage))
+        {
+            <p class="status-message" role="status">@Model.StatusMessage</p>
+        }
+        @if (Model.SavedRuns.Count == 0)
+        {
+            <p class="history-empty">No saved results yet. Record counts and reset the counter to archive a run.</p>
+        }
+        else
+        {
+            <form method="post" asp-page-handler="DeleteAll" onsubmit="return confirm('Delete all saved results? This cannot be undone.');">
+                <button class="button button-quiet" type="submit">Delete all saved results</button>
+            </form>
+            <form method="post" asp-page-handler="DeleteSelected" onsubmit="return confirm('Delete the selected saved results? This cannot be undone.');">
+                <div class="history-list">
+                @foreach (var run in Model.SavedRuns)
+                {
+                    <div class="saved-run-entry">
+                    <label class="saved-run-select">
+                        <input type="checkbox" name="SelectedRunIds" value="@run.Id" />
+                        Select to delete
+                    </label>
+                    <details class="history-item">
+                        <summary class="history-summary">
+                            <time datetime="@run.EndedAtUtc!.Value.ToString("O")">@run.EndedAtUtc.Value.ToLocalTime().ToString("g")</time>
+                            <strong>@run.Total / @run.Target</strong>
+                            <span>@(run.Mode == CounterMode.BloodSmear ? "Blood smear" : "Custom")</span>
+                        </summary>
+                        <div class="saved-run-details">
+                        <p>Mode: @(run.Mode == CounterMode.BloodSmear ? "Blood smear" : "Custom")</p>
+                        @if (run.Mode == CounterMode.BloodSmear && run.PatientType is { } patientType)
+                        {
+                            var references = LeukogramReferences.ForPatientType(patientType);
+                            <p>Patient type: @patientType</p>
+                            <p>Reference group: @LeukogramReferences.ReferenceGroup(patientType)</p>
+                            <div class="results-table-wrapper">
+                                <table class="results-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Cell type</th>
+                                            <th scope="col">Count</th>
+                                            <th scope="col">Result</th>
+                                            <th scope="col">Reference range</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @for (var index = 0; index < references.Count; index++)
+                                        {
+                                            var reference = references[index];
+                                            var count = run.Counts[index];
+                                            var percentage = run.Total == 0 ? 0 : count * 100d / run.Total;
+                                            var isOutsideReferenceRange = percentage < reference.MinimumPercent || percentage > reference.MaximumPercent;
+                                            <tr>
+                                                <th scope="row">@reference.CellType</th>
+                                                <td>@count</td>
+                                                <td class="@(isOutsideReferenceRange ? "result-out-of-range" : null)">@percentage.ToString("0.##")%</td>
+                                                <td>@reference.MinimumPercent–@reference.MaximumPercent%</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            @if (run.Mode == CounterMode.Custom)
+                            {
+                                <p>@string.Join(" · ", run.Counts.Select((count, index) => $"{run.CategoryNames[index]}: {count}"))</p>
+                            }
+                            else
+                            {
+                                <p>Patient type was not selected for this run.</p>
+                            }
+                        }
+                        </div>
+                    </details>
+                    </div>
+                }
+                </div>
+                <button class="button button-quiet" type="submit">Delete selected results</button>
+            </form>
+        }
+    </section>
+
+    </section>

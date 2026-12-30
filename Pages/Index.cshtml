@@ -8,7 +8,7 @@
     <header class="counter-header">
         <p class="counter-kicker">Manual lab counter</p>
         <h1 id="page-title">MedCounter</h1>
-        <p>Record a specimen total across nine categories. Runs are saved locally in SQLite; resetting starts a new run without deleting the old one.</p>
+        <p>Record a specimen total across nine categories. Runs are saved locally.</p>
     </header>
 
     <div class="counter-dashboard">
@@ -22,73 +22,146 @@
         </section>
 
         <div class="counter-controls">
-            <form method="post" asp-page-handler="SetTarget" class="target-form">
-                <label for="target">Target total</label>
+            <form method="post" asp-page-handler="SetMode" class="mode-form">
+                <label for="counter-mode">Counter mode</label>
                 <div class="target-input-row">
-                    <input id="target" name="Target" type="number" min="1" max="100000" step="1" value="@Model.Target" required />
-                    <button class="button button-secondary" type="submit">Set target</button>
+                    <select id="counter-mode" asp-for="Mode" onchange="this.form.requestSubmit()">
+                        <option value="Custom">Custom</option>
+                        <option value="BloodSmear">Blood smear</option>
+                    </select>
                 </div>
-                <span asp-validation-for="Target" class="validation-message"></span>
+                <span asp-validation-for="Mode" class="validation-message"></span>
+            </form>
+            @if (Model.State.Mode == CounterMode.Custom)
+            {
+                <form method="post" asp-page-handler="SetTarget" class="target-form">
+                    <label for="target">Target total</label>
+                    <div class="target-input-row">
+                        <input id="target" name="Target" type="number" min="1" max="100000" step="1" value="@Model.Target" required />
+                        <button class="button button-secondary" type="submit">Set target</button>
+                    </div>
+                    <span asp-validation-for="Target" class="validation-message"></span>
+                </form>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="SetPatientType" class="patient-type-form">
+                    <label for="patient-type">Patient type</label>
+                    <div class="target-input-row">
+                        <select id="patient-type" asp-for="PatientType" onchange="this.form.requestSubmit()">
+                            <option value="">Choose patient type</option>
+                            <option value="Adult">Adult</option>
+                            <option value="Child">Child</option>
+                            <option value="Newborn">Newborn</option>
+                        </select>
+                    </div>
+                    <span asp-validation-for="PatientType" class="validation-message"></span>
+                </form>
+                <p class="target-lock">Blood smear target: 100 cells</p>
+            }
+            <form method="post" asp-page-handler="SaveUnfinished">
+                <button class="button button-secondary" type="submit">Save unfinished run</button>
             </form>
             <form method="post" asp-page-handler="Reset">
                 <button class="button button-quiet" type="submit">Reset counts</button>
             </form>
         </div>
 
-        <section class="categories" aria-labelledby="categories-heading">
-            <div class="section-heading">
-                <div>
-                    <p class="counter-kicker">Tap to record one</p>
-                    <h2 id="categories-heading">Categories</h2>
-                </div>
-                <span class="category-hint">Counting stops at the target</span>
-            </div>
-            <div class="category-grid">
-                @for (var index = 0; index < Model.State.Counts.Count; index++)
-                {
-                    var count = Model.State.Counts[index];
-                    var categoryName = $"Category {index + 1}";
-                    <form method="post" asp-page-handler="Count" asp-route-category="@index" data-count-form>
-                        <button class="category-button" type="submit" disabled="@(Model.State.Total >= Model.State.Target)" aria-label="Count one for @categoryName. Current count: @count">
-                            <span class="category-name">@categoryName</span>
-                            <span class="category-count" data-category-count>@count</span>
-                            <span class="category-action">+ Add count</span>
-                        </button>
-                    </form>
-                }
-            </div>
-        </section>
-    </div>
-    <section class="history-panel" aria-labelledby="history-heading">
-        <div class="section-heading">
-            <div>
-                <p class="counter-kicker">Saved on this computer</p>
-                <h2 id="history-heading">Recent runs</h2>
-            </div>
-        </div>
-        @if (!Model.RecentRuns.Any(run => run.Id != Model.State.Id))
+        @if (Model.State.Mode == CounterMode.Custom && !Model.CategoryNamesSaved)
         {
-            <p class="history-empty">No earlier runs yet. Reset counts to archive this run and start another.</p>
+            <form method="post" asp-page-handler="SetCategoryNames" class="category-names-form">
+                <fieldset>
+                    <legend>Custom button names</legend>
+                    <div class="category-name-grid">
+                        @for (var index = 0; index < Model.CategoryNames.Count; index++)
+                        {
+                            <label for="category-name-@index">Button @(index + 1)
+                                <input id="category-name-@index" name="CategoryNames[@index]" value="@Model.CategoryNames[index]" maxlength="40" required />
+                            </label>
+                        }
+                    </div>
+                    <span asp-validation-for="CategoryNames" class="validation-message"></span>
+                    <button class="button button-secondary" type="submit">Save button names</button>
+                </fieldset>
+            </form>
+        }
+
+        @if (Model.State.Mode == CounterMode.Custom || Model.State.PatientType is not null)
+        {
+            <section class="categories" aria-labelledby="categories-heading">
+                <div class="section-heading @(Model.State.Mode == CounterMode.Custom ? "visually-hidden" : "")">
+                    <div>
+                        <p class="counter-kicker">Tap to record one</p>
+                        <h2 id="categories-heading">@(Model.State.Mode == CounterMode.Custom ? "Custom counters" : "Cell types")</h2>
+                    </div>
+                    <span class="category-hint">Counting stops at the target</span>
+                </div>
+                <div class="category-grid">
+                    @for (var index = 0; index < (Model.State.Mode == CounterMode.Custom ? Model.State.Counts.Count : Model.PatientTypeReferences.Count); index++)
+                    {
+                        var count = Model.State.Counts[index];
+                        var categoryName = Model.State.Mode == CounterMode.Custom ? Model.State.CategoryNames[index] : Model.PatientTypeReferences[index].CellType;
+                        <form method="post" asp-page-handler="Count" asp-route-category="@index" data-count-form>
+                            <button class="category-button" type="submit" disabled="@(Model.State.Total >= Model.State.Target)" aria-label="Count one for @categoryName. Current count: @count">
+                                <span class="category-name">@categoryName</span>
+                                <span class="category-count" data-category-count>@count</span>
+                                <span class="category-action">+ Add count</span>
+                            </button>
+                        </form>
+                    }
+                </div>
+            </section>
         }
         else
         {
-            <div class="history-list">
-                @foreach (var run in Model.RecentRuns.Where(run => run.Id != Model.State.Id))
-                {
-                    <article class="history-item">
-                        <div class="history-summary">
-                            <time datetime="@run.StartedAtUtc.ToString("O")">@run.StartedAtUtc.ToLocalTime().ToString("g")</time>
-                            <strong>@run.Total / @run.Target</strong>
-                        </div>
-                        <p>@string.Join(" · ", run.Counts.Select((count, index) => $"C{index + 1}: {count}"))</p>
-                    </article>
-                }
-            </div>
+            <p class="history-empty">Choose a patient type to load the blood smear cell counters.</p>
         }
-    </section>
+    </div>
+    @if (Model.State.Mode == CounterMode.BloodSmear && Model.State.PatientType is not null && Model.State.Total > 100)
+    {
+        <p class="validation-message">This run already contains more than 100 cells. Its data is preserved; reset to start a valid 100-cell differential.</p>
+    }
+    @if (Model.State.Mode == CounterMode.BloodSmear && Model.State.PatientType is not null && Model.State.Total == 100)
+    {
+        <details class="results-panel">
+            <summary class="results-dropdown-summary">Completed 100-cell differential — view results</summary>
+            <div class="results-dropdown-content" aria-labelledby="differential-results-heading">
+                <h2 id="differential-results-heading">Differential results</h2>
+                <p>Reference group: @Model.PatientTypeReferenceGroup. Each counted cell represents 1%.</p>
+                <div class="results-table-wrapper">
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Cell type</th>
+                            <th scope="col">Count</th>
+                            <th scope="col">Result</th>
+                            <th scope="col">Reference range</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var index = 0; index < Model.PatientTypeReferences.Count; index++)
+                        {
+                            var reference = Model.PatientTypeReferences[index];
+                            var count = Model.State.Counts[index];
+                            var isOutsideReferenceRange = count < reference.MinimumPercent || count > reference.MaximumPercent;
+                            <tr>
+                                <th scope="row">@reference.CellType</th>
+                                <td>@count</td>
+                                <td class="@(isOutsideReferenceRange ? "result-out-of-range" : null)">@count%</td>
+                                <td>@reference.MinimumPercent–@reference.MaximumPercent%</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+                        <p class="reference-note">Reference ranges are informational and may differ by laboratory. Newborn uses the infant group listed in the source. <a href="https://pl.wikipedia.org/wiki/Rozmaz_krwi">Source: Polish Wikipedia, blood smear reference ranges</a>.</p>
+                    </div>
+                </details>
+            }
     <p class="counter-note">This is a manual tally tool, not a diagnostic or clinical decision system.</p>
 </section>
 
 @section Scripts {
+    <form id="discard-antiforgery" hidden>@Html.AntiForgeryToken()</form>
     <script src="~/js/counter.js" asp-append-version="true"></script>
 }

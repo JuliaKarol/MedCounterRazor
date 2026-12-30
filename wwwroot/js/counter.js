@@ -1,3 +1,31 @@
+let isSubmittingNavigatingForm = false;
+
+document.addEventListener("submit", (event) => {
+    const form = event.target.closest("form");
+    if (form && !form.matches("[data-count-form]")) {
+        isSubmittingNavigatingForm = true;
+    }
+});
+
+window.addEventListener("pagehide", () => {
+    if (isSubmittingNavigatingForm) {
+        return;
+    }
+
+    const token = document.querySelector("#discard-antiforgery input[name='__RequestVerificationToken']")?.value;
+    if (!token) {
+        return;
+    }
+
+    const body = new URLSearchParams({ __RequestVerificationToken: token });
+    fetch("/?handler=Discard", {
+        method: "POST",
+        body,
+        credentials: "same-origin",
+        keepalive: true
+    }).catch((error) => console.error("Could not discard the unfinished count.", error));
+});
+
 document.addEventListener("submit", async (event) => {
     const form = event.target.closest("form[data-count-form]");
     if (!form) {
@@ -35,8 +63,12 @@ document.addEventListener("submit", async (event) => {
             const counterButton = counterForm.querySelector("button[type='submit']");
             counterForm.querySelector("[data-category-count]").textContent = count;
             counterButton.disabled = state.targetReached;
-            counterButton.setAttribute("aria-label", `Count one for Category ${index + 1}. Current count: ${count}`);
+            counterButton.setAttribute("aria-label", `Count one for ${state.categoryNames[index]}. Current count: ${count}`);
         });
+
+        if (state.patientType && state.targetReached) {
+            window.location.reload();
+        }
     } catch (error) {
         document.querySelector("#counter-status").textContent = "Count could not be saved. Please try again.";
         console.error(error);

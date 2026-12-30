@@ -111,7 +111,16 @@ main {
   border-bottom: 1px solid #e8eeea;
 }
 
-.target-form label {
+.target-lock {
+  margin: 0;
+  color: #45574e;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.target-form label,
+.patient-type-form label,
+.mode-form label {
   display: block;
   margin-bottom: 0.4rem;
   font-size: 0.85rem;
@@ -123,8 +132,9 @@ main {
   gap: 0.5rem;
 }
 
-.target-input-row input {
-  width: 130px;
+.target-input-row input,
+.target-input-row select,
+.category-name-grid input {
   min-height: 44px;
   padding: 0.5rem 0.7rem;
   border: 1px solid #cbd8d0;
@@ -133,14 +143,74 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
+.target-input-row input {
+  width: 130px;
+}
+
+.target-input-row select {
+  min-width: 150px;
+  background: #fff;
+}
+
+.category-names-form {
+  padding: 0 clamp(1rem, 3vw, 2rem) 1.25rem;
+}
+
+.category-names-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.category-names-form legend {
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.category-name-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.category-name-grid label {
+  display: grid;
+  gap: 0.35rem;
+  color: #596a61;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.category-name-grid input {
+  width: 100%;
+  min-width: 0;
+}
+
+.category-name-grid input:focus-visible {
+  outline: 3px solid #6abf88;
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .category-name-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .button {
+  display: inline-flex;
   min-height: 44px;
+  align-items: center;
+  justify-content: center;
   padding: 0.55rem 0.9rem;
   border: 0;
   border-radius: 8px;
   font: inherit;
   font-size: 0.9rem;
   font-weight: 650;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -161,7 +231,9 @@ main {
 
 .button:focus-visible,
 .category-button:focus-visible,
-.target-input-row input:focus-visible {
+.target-input-row input:focus-visible,
+.target-input-row select:focus-visible,
+.category-name-grid input:focus-visible {
   outline: 3px solid #6abf88;
   outline-offset: 3px;
 }
@@ -271,6 +343,81 @@ main {
   }
 }
 
+.results-panel {
+  margin-top: 1.5rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid #dce5df;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.results-panel h2 {
+  margin: 0.2rem 0 0.75rem;
+  font-size: 1.4rem;
+}
+
+.results-dropdown-summary {
+  color: #174e38;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.results-dropdown-summary:focus-visible,
+.history-item > summary:focus-visible {
+  outline: 3px solid #6abf88;
+  outline-offset: 3px;
+}
+
+.results-dropdown-content {
+  padding-top: 0.85rem;
+}
+
+.saved-run-details {
+  padding-top: 0.75rem;
+}
+
+.history-item > summary {
+  cursor: pointer;
+}
+
+.history-item > summary::marker {
+  color: #28714f;
+}
+
+.results-table-wrapper {
+  overflow-x: auto;
+}
+
+.results-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.results-table th,
+.results-table td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid #e8eeea;
+  text-align: left;
+}
+
+.results-table thead th {
+  color: #45574e;
+  font-size: 0.85rem;
+}
+
+.results-table .result-out-of-range {
+  color: #a12e2e;
+  background: #fff0f0;
+  font-weight: 750;
+}
+
+.reference-note {
+  margin: 0.85rem 0 0;
+  color: #62736c;
+  font-size: 0.82rem;
+}
+
 .history-panel {
   margin-top: 1.5rem;
   padding: clamp(1.25rem, 3vw, 2rem);
@@ -291,6 +438,23 @@ main {
 .history-list {
   display: grid;
   gap: 0.6rem;
+}
+
+.saved-run-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.6rem;
+}
+
+.saved-run-select {
+  margin-top: 1.8rem;
+  color: #45574e;
+  font-size: 0.82rem;
+}
+
+.saved-run-select input {
+  margin-right: 0.25rem;
 }
 
 .history-item {

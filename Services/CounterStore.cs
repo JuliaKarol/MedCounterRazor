@@ -20,6 +20,9 @@ public sealed class CounterStore(IWebHostEnvironment environment)
                 StartedAtUtc TEXT NOT NULL,
                 UpdatedAtUtc TEXT NOT NULL,
                 EndedAtUtc TEXT NULL,
+                PatientType TEXT NULL,
+                CounterMode TEXT NOT NULL DEFAULT 'Custom',
+                CategoryNames TEXT NULL,
                 Category1 INTEGER NOT NULL DEFAULT 0,
                 Category2 INTEGER NOT NULL DEFAULT 0,
                 Category3 INTEGER NOT NULL DEFAULT 0,
@@ -33,6 +36,60 @@ public sealed class CounterStore(IWebHostEnvironment environment)
             CREATE INDEX IF NOT EXISTS IX_CountRuns_StartedAtUtc ON CountRuns(StartedAtUtc DESC);
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await using var schemaCommand = connection.CreateCommand();
+        schemaCommand.CommandText = "PRAGMA table_info(CountRuns);";
+        var hasPatientType = false;
+        var hasCounterMode = false;
+        var hasCategoryNames = false;
+        await using (var reader = await schemaCommand.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                switch (reader.GetString(1))
+                {
+                    case "PatientType":
+                        hasPatientType = true;
+                        break;
+                    case "CounterMode":
+                        hasCounterMode = true;
+                        break;
+                    case "CategoryNames":
+                        hasCategoryNames = true;
+                        break;
+                }
+            }
+        }
+
+        if (!hasPatientType)
+        {
+            await using var patientTypeMigration = connection.CreateCommand();
+            patientTypeMigration.CommandText = "ALTER TABLE CountRuns ADD COLUMN PatientType TEXT NULL;";
+            await patientTypeMigration.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!hasCounterMode)
+        {
+            await using var modeMigration = connection.CreateCommand();
+            modeMigration.CommandText = "ALTER TABLE CountRuns ADD COLUMN CounterMode TEXT NOT NULL DEFAULT 'Custom';";
+            await modeMigration.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!hasCategoryNames)
+        {
+            await using var categoryNamesMigration = connection.CreateCommand();
+            categoryNamesMigration.CommandText = "ALTER TABLE CountRuns ADD COLUMN CategoryNames TEXT NULL;";
+            await categoryNamesMigration.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var migrateLegacyPatientRuns = connection.CreateCommand();
+        migrateLegacyPatientRuns.CommandText = """
+            UPDATE CountRuns
+            SET CounterMode = 'BloodSmear',
+                Target = CASE WHEN EndedAtUtc IS NULL THEN 100 ELSE Target END
+            WHERE PatientType IS NOT NULL;
+            """;
+        await migrateLegacyPatientRuns.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<CounterState> CreateRunAsync(int target, CancellationToken cancellationToken = default)
@@ -76,7 +133,10 @@ public sealed class CounterStore(IWebHostEnvironment environment)
                 UpdatedAtUtc = $updated
             WHERE Id = $id
               AND Category1 + Category2 + Category3 + Category4 + Category5 +
-                  Category6 + Category7 + Category8 + Category9 < Target;
+                  Category6 + Category7 + Category8 + Category9 < Target
+              AND (CounterMode = 'Custom' OR (PatientType IS NOT NULL AND
+                   Category1 + Category2 + Category3 + Category4 + Category5 +
+                   Category6 + Category7 + Category8 + Category9 < 100));
             """;
         command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
         command.Parameters.AddWithValue("$id", id.ToString("N"));
@@ -84,6 +144,85 @@ public sealed class CounterStore(IWebHostEnvironment environment)
 
         return await FindRunAsync(connection, null, id, cancellationToken)
             ?? throw new InvalidOperationException("The active count run no longer exists in the database.");
+    }
+
+    public async Task<bool> SetCounterModeAsync(Guid id, CounterMode mode, CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE CountRuns
+            SET CounterMode = $mode,
+                PatientType = CASE WHEN CounterMode = $mode THEN PatientType ELSE NULL END,
+                Target = CASE WHEN $mode = 'BloodSmear' THEN 100 ELSE Target END,
+                UpdatedAtUtc = $updated
+            WHERE Id = $id
+              AND EndedAtUtc IS NULL
+              AND (CounterMode = $mode OR Category1 + Category2 + Category3 + Category4 +
+                   Category5 + Category6 + Category7 + Category8 + Category9 = 0);
+            """;
+        command.Parameters.AddWithValue("$mode", mode.ToString());
+        command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$id", id.ToString("N"));
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> SetCategoryNamesAsync(Guid id, IReadOnlyList<string> categoryNames, CancellationToken cancellationToken = default)
+    {
+        var sanitizedNames = categoryNames.Select(CategoryNameSanitizer.Sanitize).ToArray();
+        if (sanitizedNames.Length != 9 || sanitizedNames.Any(name => string.IsNullOrWhiteSpace(name) || name.Length > 40))
+        {
+            throw new ArgumentException("Provide nine non-empty, sanitized category names, each no longer than 40 characters.", nameof(categoryNames));
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE CountRuns
+            SET CategoryNames = $categoryNames, UpdatedAtUtc = $updated
+            WHERE Id = $id AND CounterMode = 'Custom' AND EndedAtUtc IS NULL;
+            """;
+        command.Parameters.AddWithValue("$categoryNames", System.Text.Json.JsonSerializer.Serialize(sanitizedNames));
+        command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$id", id.ToString("N"));
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> SetPatientTypeAsync(Guid id, PatientType? patientType, CancellationToken cancellationToken = default)
+    {
+        if (patientType is not null && !Enum.IsDefined(patientType.Value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(patientType));
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE CountRuns
+            SET PatientType = $patientType,
+                Target = CASE WHEN $patientType IS NULL THEN Target ELSE 100 END,
+                UpdatedAtUtc = $updated
+            WHERE Id = $id
+              AND EndedAtUtc IS NULL
+              AND CounterMode = 'BloodSmear'
+              AND (Category1 + Category2 + Category3 + Category4 + Category5 +
+                   Category6 + Category7 + Category8 + Category9 = 0 OR PatientType IS $patientType);
+            """;
+        command.Parameters.AddWithValue("$patientType", patientType is null ? DBNull.Value : patientType.Value.ToString());
+        command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$id", id.ToString("N"));
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<bool> TrySetTargetAsync(Guid id, int target, CancellationToken cancellationToken = default)
@@ -96,11 +235,29 @@ public sealed class CounterStore(IWebHostEnvironment environment)
             UPDATE CountRuns
             SET Target = $target, UpdatedAtUtc = $updated
             WHERE Id = $id
+              AND CounterMode = 'Custom'
               AND $target >= Category1 + Category2 + Category3 + Category4 + Category5 +
                              Category6 + Category7 + Category8 + Category9;
             """;
         command.Parameters.AddWithValue("$target", target);
         command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$id", id.ToString("N"));
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> DiscardUnfinishedRunAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM CountRuns
+            WHERE Id = $id
+              AND EndedAtUtc IS NULL
+              AND Category1 + Category2 + Category3 + Category4 + Category5 +
+                  Category6 + Category7 + Category8 + Category9 < Target;
+            """;
         command.Parameters.AddWithValue("$id", id.ToString("N"));
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
@@ -127,7 +284,7 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         var nextRun = new CounterState
         {
             Id = Guid.NewGuid(),
-            Target = previousRun.Target,
+            Target = 100,
             StartedAtUtc = now,
             UpdatedAtUtc = now
         };
@@ -136,7 +293,7 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         return nextRun;
     }
 
-    public async Task<IReadOnlyList<CounterState>> GetRecentRunsAsync(int limit, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<CounterState>> GetSavedRunsAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
@@ -145,12 +302,11 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         command.CommandText = """
             SELECT Id, Target, StartedAtUtc, UpdatedAtUtc, EndedAtUtc,
                    Category1, Category2, Category3, Category4, Category5,
-                   Category6, Category7, Category8, Category9
+                   Category6, Category7, Category8, Category9, PatientType, CounterMode, CategoryNames
             FROM CountRuns
-            ORDER BY StartedAtUtc DESC
-            LIMIT $limit;
+            WHERE EndedAtUtc IS NOT NULL
+            ORDER BY EndedAtUtc DESC;
             """;
-        command.Parameters.AddWithValue("$limit", limit);
 
         var runs = new List<CounterState>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -162,6 +318,37 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         return runs;
     }
 
+    public async Task<int> DeleteSavedRunsAsync(IReadOnlyCollection<Guid> runIds, CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM CountRuns WHERE Id = $id AND EndedAtUtc IS NOT NULL;";
+        var idParameter = command.Parameters.Add("$id", SqliteType.Text);
+
+        var deletedCount = 0;
+        foreach (var runId in runIds.Distinct())
+        {
+            idParameter.Value = runId.ToString("N");
+            deletedCount += await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return deletedCount;
+    }
+
+    public async Task<int> DeleteAllSavedRunsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM CountRuns WHERE EndedAtUtc IS NOT NULL;";
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private static async Task InsertRunAsync(
         SqliteConnection connection,
         SqliteTransaction? transaction,
@@ -171,13 +358,16 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO CountRuns (Id, Target, StartedAtUtc, UpdatedAtUtc)
-            VALUES ($id, $target, $started, $updated);
+            INSERT INTO CountRuns (Id, Target, StartedAtUtc, UpdatedAtUtc, PatientType, CounterMode, CategoryNames)
+            VALUES ($id, $target, $started, $updated, $patientType, $mode, $categoryNames);
             """;
         command.Parameters.AddWithValue("$id", state.Id.ToString("N"));
         command.Parameters.AddWithValue("$target", state.Target);
         command.Parameters.AddWithValue("$started", state.StartedAtUtc.ToString("O"));
         command.Parameters.AddWithValue("$updated", state.UpdatedAtUtc.ToString("O"));
+        command.Parameters.AddWithValue("$patientType", state.PatientType is null ? DBNull.Value : state.PatientType.Value.ToString());
+        command.Parameters.AddWithValue("$mode", state.Mode.ToString());
+        command.Parameters.AddWithValue("$categoryNames", System.Text.Json.JsonSerializer.Serialize(state.CategoryNames));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -192,7 +382,7 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         command.CommandText = """
             SELECT Id, Target, StartedAtUtc, UpdatedAtUtc, EndedAtUtc,
                    Category1, Category2, Category3, Category4, Category5,
-                   Category6, Category7, Category8, Category9
+                   Category6, Category7, Category8, Category9, PatientType, CounterMode, CategoryNames
             FROM CountRuns
             WHERE Id = $id;
             """;
@@ -213,7 +403,10 @@ public sealed class CounterStore(IWebHostEnvironment environment)
             Target = reader.GetInt32(1),
             StartedAtUtc = DateTime.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind),
             UpdatedAtUtc = DateTime.Parse(reader.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
-            EndedAtUtc = endedAt
+            EndedAtUtc = endedAt,
+            PatientType = ReadPatientType(reader),
+            Mode = ReadMode(reader),
+            CategoryNames = ReadCategoryNames(reader)
         };
 
         for (var index = 0; index < state.Counts.Count; index++)
@@ -222,6 +415,50 @@ public sealed class CounterStore(IWebHostEnvironment environment)
         }
 
         return state;
+    }
+
+    private static CounterMode ReadMode(SqliteDataReader reader)
+    {
+        var value = reader.GetString(15);
+        if (Enum.TryParse<CounterMode>(value, ignoreCase: false, out var mode) && Enum.IsDefined(mode))
+        {
+            return mode;
+        }
+
+        throw new InvalidOperationException($"The saved counter mode '{value}' is not recognized.");
+    }
+
+    private static List<string> ReadCategoryNames(SqliteDataReader reader)
+    {
+        if (reader.IsDBNull(16))
+        {
+            return Enumerable.Range(1, 9).Select(index => $"Category {index}").ToList();
+        }
+
+        var names = System.Text.Json.JsonSerializer.Deserialize<List<string>>(reader.GetString(16));
+        if (names is null || names.Count != 9 || names.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new InvalidOperationException("The saved custom category names are invalid.");
+        }
+
+        return names;
+    }
+
+    private static PatientType? ReadPatientType(SqliteDataReader reader)
+    {
+        if (reader.IsDBNull(14))
+        {
+            return null;
+        }
+
+        var value = reader.GetString(14);
+        if (Enum.TryParse<PatientType>(value, ignoreCase: false, out var patientType)
+            && Enum.IsDefined(patientType))
+        {
+            return patientType;
+        }
+
+        throw new InvalidOperationException($"The saved patient type '{value}' is not recognized.");
     }
 
     private static string BuildConnectionString(IWebHostEnvironment environment)
