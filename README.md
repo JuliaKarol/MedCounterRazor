@@ -1,7 +1,7 @@
 # MedCounter Razor
 
-A small Razor Pages tally app that stores count runs in SQLite.
-
+A small Razor Pages tally app that stores count runs. 
+Created as exercise in Copilot supported ~~slop generation~~ programming, also I was curious how fast I can ~~cannibalize~~ redo my own old idea.
 ## Run
 
 From the solution directory:
